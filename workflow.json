@@ -1,0 +1,206 @@
+{
+  "name": "Grendizer Defense",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "a1c0f7f2-0001-4c1e-9a01-000000000001",
+      "name": "Every day at 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a1c0f7f2-0002-4c1e-9a01-000000000002",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://services.nvd.nist.gov/rest/json/cves/2.0",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "cvssV3Severity",
+              "value": "CRITICAL"
+            },
+            {
+              "name": "pubStartDate",
+              "value": "={{ $now.toUTC().minus({ hours: 24 }).toISO() }}"
+            },
+            {
+              "name": "pubEndDate",
+              "value": "={{ $now.toUTC().toISO() }}"
+            },
+            {
+              "name": "resultsPerPage",
+              "value": "2000"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a1c0f7f2-0003-4c1e-9a01-000000000003",
+      "name": "Get critical CVEs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the NVD response into one Discord embed.\nconst MAX_SHOWN = 10; // keeps the message inside Discord's embed limits\n\nconst cut = (text, max) =>\n  text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;\n// CVE text comes from outside, so stop it from being read as Markdown\nconst escapeMd = (text) => text.replace(/([\\\\*_~`|\\[\\]<>])/g, '\\\\$1');\n\nconst response = $input.first().json;\nif (!Array.isArray(response.vulnerabilities)) {\n  throw new Error('NVD response has no \"vulnerabilities\" list');\n}\n\nconst cves = response.vulnerabilities\n  .map(({ cve }) => {\n    const metrics = [\n      ...(cve.metrics?.cvssMetricV31 ?? []),\n      ...(cve.metrics?.cvssMetricV30 ?? []),\n    ];\n    const text =\n      cve.descriptions?.find((d) => d.lang === 'en')?.value ?? 'No description yet.';\n    return {\n      id: cve.id,\n      rejected: cve.vulnStatus === 'Rejected',\n      score: Math.max(0, ...metrics.map((m) => m.cvssData.baseScore)),\n      text: text.replace(/\\s+/g, ' ').trim(),\n    };\n  })\n  .filter((c) => !c.rejected && c.score >= 9)\n  .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));\n\nconst shown = cves.slice(0, MAX_SHOWN);\nlet description = 'No new critical CVEs in the last 24 hours.';\nif (cves.length) {\n  description = `**${cves.length}** new critical CVE${cves.length === 1 ? '' : 's'} in the last 24 hours.`;\n  if (cves.length > shown.length) {\n    description += ` Showing the ${shown.length} with the highest scores.`;\n  }\n}\n\nconst embed = {\n  title: 'Grendizer Defense: daily CVE report',\n  description,\n  color: cves.length ? 0xd92d20 : 0x12a150, // red or green\n  fields: shown.map((c) => ({\n    name: `${c.id} (CVSS ${c.score.toFixed(1)})`,\n    value: `${escapeMd(cut(c.text, 220))}\\n[View on NVD](https://nvd.nist.gov/vuln/detail/${c.id})`,\n  })),\n  footer: { text: 'Source: NVD. Not endorsed or certified by the NVD.' },\n  timestamp: new Date().toISOString(),\n};\n\nreturn [{ json: { total: cves.length, embed: JSON.stringify(embed) } }];\n"
+      },
+      "id": "a1c0f7f2-0004-4c1e-9a01-000000000004",
+      "name": "Build report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs only when the NVD request or the report step fails.\nconst embed = {\n  title: 'Grendizer Defense: check failed',\n  description:\n    'Could not get or read the CVE data today, so critical CVEs may have been missed. Open the execution in n8n for details.',\n  color: 0xf79009, // orange\n  timestamp: new Date().toISOString(),\n};\nreturn [{ json: { embed: JSON.stringify(embed) } }];\n"
+      },
+      "id": "a1c0f7f2-0005-4c1e-9a01-000000000005",
+      "name": "Build failure notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "webhook",
+        "operation": "sendLegacy",
+        "content": "",
+        "options": {},
+        "embeds": {
+          "values": [
+            {
+              "inputMethod": "json",
+              "json": "={{ $json.embed }}"
+            }
+          ]
+        }
+      },
+      "id": "a1c0f7f2-0006-4c1e-9a01-000000000006",
+      "name": "Send to Discord",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every day at 09:00": {
+      "main": [
+        [
+          {
+            "node": "Get critical CVEs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Get critical CVEs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get critical CVEs": {
+      "main": [
+        [
+          {
+            "node": "Build report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build failure notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build report": {
+      "main": [
+        [
+          {
+            "node": "Send to Discord",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build failure notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build failure notice": {
+      "main": [
+        [
+          {
+            "node": "Send to Discord",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Amsterdam"
+  },
+  "pinData": {}
+}
