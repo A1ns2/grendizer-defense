@@ -40,18 +40,42 @@ During testing, the model told readers to "update immediately" for products with
 
 ## Setup
 
-You need [Node.js](https://nodejs.org) 24, [Ollama](https://ollama.com) and a Discord server you manage. On Windows, n8n 2.50.20 failed to install with Node.js 26.
+You need [Ollama](https://ollama.com) and a Discord server you manage. Download the model first with `ollama pull qwen3.5:9b` (about 6.6 GB). To use another one, change the model name in **Explain with Ollama**.
 
-1. Download the model with `ollama pull qwen3.5:9b` (about 6.6 GB). To use another one, change the model name in **Explain with Ollama**.
-2. Start n8n with `npx n8n@2.50.20`, then open <http://localhost:5678>.
-3. Create a new workflow and choose **Import from File** in the menu. Pick `workflow.json`.
-4. In Discord, open **Channel settings > Integrations > Webhooks**, create a webhook and copy its URL.
-5. In n8n, open **Send to Discord**, create a Discord Webhook credential and paste the URL there.
-6. Run the workflow once by hand. To get the daily report, publish it and keep n8n and Ollama running.
+### 1. Start n8n
+
+**With Docker.** Tested on Windows with Docker Desktop.
+
+1. Put `docker-compose.yml` in a folder and open a terminal there.
+2. Create a `.env` file with a random secret. The two containers use it to talk to each other. On Windows:
+
+   ```
+   powershell -Command "'N8N_RUNNERS_AUTH_TOKEN=' + [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') | Set-Content -Encoding ascii .env"
+   ```
+
+   On macOS or Linux:
+
+   ```
+   echo "N8N_RUNNERS_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
+   ```
+
+3. Run `docker compose up -d`.
+
+n8n is only reachable from your own computer, and code from Code nodes runs in a separate container. Your data is kept in the `n8n_data` volume. `docker compose down` keeps it, but `docker compose down -v` deletes it. On Linux without Docker Desktop, `host.docker.internal` needs extra setup before n8n can reach Ollama.
+
+**Without Docker.** Install [Node.js](https://nodejs.org) 24 and run `npx n8n@2.50.20`. On Windows, this version failed to install with Node.js 26.
+
+### 2. Import the workflow
+
+1. Open <http://localhost:5678> and create an account.
+2. Create a new workflow and choose **Import from File** in the menu. Pick `workflow-docker.json` if you use Docker, or `workflow.json` if you don't. Only the address of Ollama is different.
+3. In Discord, open **Channel settings > Integrations > Webhooks**, create a webhook and copy its URL.
+4. In n8n, open **Send to Discord**, create a Discord Webhook credential and paste the URL there.
+5. Run the workflow once by hand. To get the daily report, publish it and keep n8n and Ollama running.
 
 The schedule uses the Europe/Amsterdam time zone. You can change it in the workflow settings.
 
-The webhook URL is stored as an n8n credential, so it is not in `workflow.json`. Keep it private, because anyone with that URL can post in the channel.
+The webhook URL is stored as an n8n credential, so it is not in the workflow files. Keep it private, because anyone with that URL can post in the channel. Keep `.env` out of Git too.
 
 ## Limitations
 
